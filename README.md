@@ -59,7 +59,7 @@ The [evaluation configuration](evaluate.yml) writes per-record metrics to `outpu
 
 ## Citation and attribution
 
-> Moein Yeganeh, Artin Zarei, Atefe Ebrahimi, and Somayeh Afrasiabi. “Robust ECG Image Digitization Through Background Segmentation, Lead Layout Identification, and Missing-Sample-Aware Evaluation.” ICBME, 2026.
+> Moein Yeganeh, [Artin Zarei](https://github.com/artinZareie), Atefe Ebrahimi, and Somayeh Afrasiabi. “Robust ECG Image Digitization Through Background Segmentation, Lead Layout Identification, and Missing-Sample-Aware Evaluation.” ICBME, 2026.
 
 Please also cite the upstream project for its segmentation, geometric correction, and waveform extraction components. [Stenhede, Bjørnstad, and Ranjbar, *Digitizing Paper ECGs at Scale*](https://doi.org/10.1038/s41746-025-02327-1)
 
