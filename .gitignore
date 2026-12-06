@@ -1,7 +1,14 @@
 /data
+/output/
+/sam2.1_b.pt
+/weights/sam2.1_b.pt
+/src/model/extracted_ecg_paper.jpg
 model_weights
 __pycache__
 venv
+.venv
+.pytest_cache
+.mypy_cache
 .vscode
 src/scripts/visualized_transforms
 src/report/figures

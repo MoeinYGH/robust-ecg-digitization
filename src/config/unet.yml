@@ -78,7 +78,7 @@ DATASET:
   KWARGS: {}
   TRAIN:
     KWARGS:
-      data_path: '/home/datasets/paper-ecg-digitization-4channel/dark_grid_transformed/train'
+      data_path: '../../data/training/train'
     TRANSFORM:
       class_path: 'src.transform.vision.ComposedTransform'
       KWARGS:
@@ -107,7 +107,7 @@ DATASET:
 
   VAL:
     KWARGS:
-      data_path: '/home/datasets/paper-ecg-digitization-4channel/dark_grid_transformed/val'
+      data_path: '../../data/training/val'
     TRANSFORM:
       class_path: 'src.transform.vision.ComposedTransform'
       KWARGS:
@@ -119,4 +119,4 @@ DATASET:
             KWARGS: {}
   TEST:
     KWARGS:
-      data_path: '/home/datasets/paper-ecg-digitization-4channel/dark_grid_transformed/val'
+      data_path: '../../data/training/val'

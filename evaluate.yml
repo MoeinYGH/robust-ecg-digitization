@@ -1,0 +1,6 @@
+ground_truth_dir: 'data/ground_truth'
+digitized_dir: 'output/digitized'
+results_csv: 'output/evaluation_results.csv'
+shift_steps: 10
+
+lead_layouts_path: 'src/config/lead_layouts_all.yml'

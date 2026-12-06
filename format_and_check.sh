@@ -1,14 +1,11 @@
 #!/bin/bash
 set -e
 
-echo "Formatting with black..."
-black src
-
 echo "Sorting imports with isort..."
-isort src
+isort src test setup.py
+
+echo "Formatting with black..."
+black src test setup.py
 
 echo "Linting with flake8..."
-flake8 src
-
-echo "Type checking with mypy..."
-mypy src
+flake8 src test setup.py

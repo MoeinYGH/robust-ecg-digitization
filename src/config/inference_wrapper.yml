@@ -56,7 +56,7 @@ MODEL:
     apply_dewarping: false
 
 DATA:
-  images_path: '/dataset/ecg-digitization/images_and_scans_with_csvs_labeled_2/'
+  images_path: 'data/images'
   image_extensions: ['.png', '.jpg', '.jpeg', '.JPG']
   output_path: 'sandbox/inference_output'
   save_mode: 'all'

@@ -1,5 +1,6 @@
 MODEL:
   class_path: 'src.model.inference_wrapper.InferenceWrapper'
+
   KWARGS:
     config:
       SIGNAL_EXTRACTOR:
@@ -29,7 +30,7 @@ MODEL:
         class_path: 'src.model.cropper.Cropper'
         KWARGS:
           granularity: 80
-          percentiles: [0.02, 0.98]
+          percentiles: [0.005, 0.995]
 
       PIXEL_SIZE_FINDER:
         class_path: 'src.model.pixel_size_finder.PixelSizeFinder'
@@ -38,25 +39,80 @@ MODEL:
           max_number_of_grid_lines: 70
           lower_grid_line_factor: 0.3
 
-      LAYOUT_IDENTIFIER:
-        class_path: 'src.model.lead_identifier.LeadIdentifier'
-        config_path: 'src/config/lead_layouts_reduced.yml'
-        unet_config_path: 'src/config/lead_name_unet.yml'
-        unet_weight_path: './weights/lead_name_unet_weights_07072025.pt'
+      LEAD_OCR:
+        class_path: 'src.model.lead_ocr.LeadOCR'
         KWARGS:
-          debug: false
+          # A separate process avoids Torch and Paddle CUDA library conflicts.
+          execution_mode: 'subprocess'
+          conda_env: 'ecg_ocr'
+          python_executable: null
+          subprocess_timeout_seconds: 120
+          subprocess_max_retries: 1
+
+          device: 'gpu:0'
+          det_side_len: 640
+          min_lead_confidence: 0.20
+          enable_fine_pass: true
+          predict_batch_size: 16
+
+          enable_grid_suppression: true
+          grid_suppression_first: true
+          grid_recovery_min_strong_leads: 4
+
+          raw_duplicate_distance: 30.0
+          lead_duplicate_distance: 55.0
+
+          search_top_fraction: 0.0
+          search_bottom_fraction: 1.0
+          numpy_color_order: 'bgr'
+
+          text_det_thresh: 0.30
+          text_det_box_thresh: 0.60
+          text_det_unclip_ratio: 1.50
+          verbose: false
+
+      LEAD_IDENTIFIER:
+        class_path: 'src.model.lead_identifier.LeadIdentifier'
+        config_path: 'src/config/lead_layouts_all.yml'
+        KWARGS:
           device: 'cuda:0'
           possibly_flipped: false
+          target_num_samples: 5000
+          required_valid_samples: 3
+          min_layout_matches: 3
+          max_match_residual: 0.35
+          missing_lead_penalty: 0.50
+          row_mismatch_penalty: 0.30
+          alias_confidence_factor: 0.80
+          fallback_to_first_layout: false
+          enable_cabrera_filter: false
+          debug: false
+          output_dir: 'sandbox'
+
+      RHYTHM_IDENTIFIER:
+        class_path: 'src.model.rhythm_identifier.RhythmIdentifier'
+        KWARGS:
+          min_correlation: 0.90
+          min_margin: 0.03
+          min_overlap_samples: 20
+          min_overlap_fraction: 0.05
+          enforce_unique: true
+          assign_ambiguous: true
+          absolute_correlation: false
+          debug: false
 
     device: 'cuda:0'
     resample_size: 3000
     rotate_on_resample: true
     enable_timing: false
     apply_dewarping: false
+    include_raw_ocr_output: false
+    lead_pipeline_debug: false
 
 DATA:
-  images_path: '/dataset/ecg-digitization/paper_ecg_dataset/'
+  images_path: 'data/images'
   image_extensions: ['.png', '.jpg', '.jpeg', '.JPG']
-  output_path: 'sandbox/inference_output'
+  output_path: 'output/digitized'
   save_mode: 'all'
-  layout_should_include_substring: True
+  apply_document_segmentation: true
+  sam2_weight_path: './weights/sam2.1_b.pt'

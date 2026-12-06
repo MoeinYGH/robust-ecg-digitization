@@ -1,9 +1,14 @@
 import argparse
+import csv
+import logging
 import os
 import random
 import warnings
-from typing import Any
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING, Any
 
+import cv2
 import matplotlib.pyplot as plt
 import numpy as np
 import numpy.typing as npt
@@ -15,7 +20,13 @@ from yacs.config import CfgNode as CN
 from src.config.default import get_cfg
 from src.utils import find_config_path, import_class_from_path
 
+if TYPE_CHECKING:
+    from src.model.document_segmenter import DocumentSegmenter
+
+logger = logging.getLogger(__name__)
+
 LEAD_NAMES = ["I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6"]
+METADATA_COLUMNS = ["file_path", "matching_cost", "is_flipped", "lead_layout", "resolved_rhythm_leads"]
 
 
 def get_candidate_file_paths(config: CN) -> list[str]:
@@ -44,19 +55,27 @@ def clear_and_prepare_output_dir(config: CN) -> None:
 
 
 def copy_file_structure(src: str, dst: str) -> None:
-    for root, dirs, _ in os.walk(src):
+    for root, _, _ in os.walk(src):
         rel_path: str = os.path.relpath(root, src)
         target_dir: str = os.path.join(dst, rel_path)
         os.makedirs(target_dir, exist_ok=True)
 
 
-def decode_and_prepare_image(file_path: str) -> torch.Tensor:
+def decode_and_prepare_image(file_path: str, document_segmenter: "DocumentSegmenter | None" = None) -> torch.Tensor:
     image: torch.Tensor = decode_image(file_path, mode="RGB")
     C, H, W = image.shape
     if C == 1:
         image = image.expand(3, H, W)
     elif C == 4:
         image = image[:3]
+
+    if document_segmenter is not None:
+        img_np = image.permute(1, 2, 0).cpu().numpy()
+        img_bgr = cv2.cvtColor(img_np, cv2.COLOR_RGB2BGR)
+        segmented_bgr = document_segmenter(img_bgr)
+        segmented_rgb = cv2.cvtColor(segmented_bgr, cv2.COLOR_BGR2RGB)
+        image = torch.from_numpy(segmented_rgb).permute(2, 0, 1)
+
     return image.unsqueeze(0)
 
 
@@ -73,12 +92,10 @@ def save_timeseries_csv(canonical: torch.Tensor | None, output_basepath: str) ->
     if canonical is None:
         return
     data: npt.NDArray[Any] = canonical.squeeze().cpu().numpy()
-    # Assume shape (n_leads, n_points)
     if data.ndim == 1:
         data = data[None, :]
     n_leads = data.shape[0]
     col_names = LEAD_NAMES[:n_leads]
-    # Transpose to shape (n_points, n_leads)
     data = data.T
     header = ",".join(col_names)
     np.savetxt(output_basepath + "_timeseries_canonical.csv", data, delimiter=",", header=header, comments="")
@@ -106,7 +123,7 @@ def save_png_plot(got_values: dict[str, Any], canonical: torch.Tensor | None, ou
             )
     if canonical is not None:
         lines: npt.NDArray[Any] = canonical.squeeze().cpu().numpy()
-        lines -= np.linspace(0, 24_000, num=lines.shape[0])[:, None]  # 2 uV offset per lead
+        lines = lines - np.linspace(0, 24_000, num=lines.shape[0])[:, None]
         axs[1, 1].plot(lines.T, linewidth=0.5)
     plt.tight_layout()
     plt.suptitle(
@@ -118,18 +135,41 @@ def save_png_plot(got_values: dict[str, Any], canonical: torch.Tensor | None, ou
 
 
 def save_matching_cost(got_values: dict[str, Any], output_basepath: str) -> None:
-    # if no csv called digization_metadata.csv exists, create it with header "matching_cost, is_flipped, lead_layout"
-    metadata_file = os.path.join(os.path.dirname(output_basepath), "digitization_metadata.csv")
-    if not os.path.exists(metadata_file):
-        with open(metadata_file, "w") as f:
-            f.write("file_path,matching_cost,is_flipped,lead_layout\n")
-    # then append the values
-    with open(metadata_file, "a") as f:
-        file_name = os.path.basename(output_basepath)
-        matching_cost = got_values.get("signal", {}).get("layout_matching_cost", float("nan"))
-        is_flipped = got_values.get("is_flipped", False)
-        lead_layout = got_values.get("layout_name", "")
-        f.write(f"{file_name},{matching_cost},{is_flipped},{lead_layout}\n")
+    output_base = Path(output_basepath)
+    metadata_file = output_base.with_name("digitization_metadata.csv")
+    signal = got_values.get("signal", {})
+    resolved_rhythms = got_values.get("resolved_rhythm_leads")
+    if resolved_rhythms is None:
+        resolved_rhythms = signal.get("resolved_rhythm_leads", "")
+    if isinstance(resolved_rhythms, (list, tuple)):
+        resolved_rhythms = ";".join(str(lead) for lead in resolved_rhythms)
+
+    if metadata_file.is_file():
+        with metadata_file.open(encoding="utf-8-sig", newline="") as file:
+            reader = csv.reader(file)
+            legacy_rows = list(reader) if next(reader, None) == METADATA_COLUMNS[:-1] else None
+        if legacy_rows is not None:
+            with TemporaryDirectory(dir=metadata_file.parent) as temp_dir:
+                updated_file = Path(temp_dir) / metadata_file.name
+                with updated_file.open("w", encoding="utf-8", newline="") as file:
+                    writer = csv.writer(file)
+                    writer.writerow(METADATA_COLUMNS)
+                    writer.writerows((row + [""])[: len(METADATA_COLUMNS)] for row in legacy_rows if row)
+                updated_file.replace(metadata_file)
+
+    with metadata_file.open("a", encoding="utf-8", newline="") as file:
+        writer = csv.writer(file)
+        if file.tell() == 0:
+            writer.writerow(METADATA_COLUMNS)
+        writer.writerow(
+            [
+                output_base.name,
+                signal.get("layout_matching_cost", float("nan")),
+                got_values.get("is_flipped", False),
+                got_values.get("layout_name", ""),
+                resolved_rhythms or "",
+            ]
+        )
 
 
 def save_outputs(got_values: dict[str, Any], output_basepath: str, save_mode: str = "all") -> None:
@@ -141,8 +181,14 @@ def save_outputs(got_values: dict[str, Any], output_basepath: str, save_mode: st
     save_matching_cost(got_values, output_basepath)
 
 
-def process_one_file(file_path: str, config: CN, inference_wrapper: Any, save_mode: str) -> None:
-    image = decode_and_prepare_image(file_path)
+def process_one_file(
+    file_path: str,
+    config: CN,
+    inference_wrapper: Any,
+    save_mode: str,
+    document_segmenter: "DocumentSegmenter | None" = None,
+) -> None:
+    image = decode_and_prepare_image(file_path, document_segmenter)
     layout_should_include_substring: str | None = None
     if config.DATA.get("layout_should_include_substring") is not None:
         if "limb" in str(file_path):
@@ -161,29 +207,32 @@ def process_one_file(file_path: str, config: CN, inference_wrapper: Any, save_mo
 
 
 def main(config: CN) -> None:
+    if not os.path.isdir(config.DATA.images_path):
+        raise FileNotFoundError(f"ECG image directory does not exist: {config.DATA.images_path}")
+    file_paths = get_candidate_file_paths(config)
+    include_list = config.DATA.get("path_should_include", [])
+    file_paths = [path for path in file_paths if not include_list or any(part in path for part in include_list)]
+    if not file_paths:
+        raise ValueError(f"No matching ECG images found in {config.DATA.images_path}")
+
     inference_wrapper_class = import_class_from_path(config.MODEL.class_path)
     inference_wrapper = inference_wrapper_class(**config.MODEL.KWARGS)
     save_mode: str = getattr(config.DATA, "save_mode", "all")
-    file_paths: list[str] = get_candidate_file_paths(config)
 
-    include_list = config.DATA.get("path_should_include", [])
+    document_segmenter = None
+    if config.DATA.get("apply_document_segmentation", False):
+        from src.model.document_segmenter import DocumentSegmenter
 
+        document_segmenter = DocumentSegmenter(weight_path=config.DATA.get("sam2_weight_path", "sam2.1_b.pt"))
     if config.DATA.get("output_path") is not None:
         clear_and_prepare_output_dir(config)
 
-    for file_path in tqdm(file_paths):
-        should_be_included = not bool(include_list)
-        for include in include_list:
-            if include in file_path:
-                should_be_included = True
-        if not should_be_included:
-            continue
-        print(f"Processing file: {file_path}")
+    for file_path in tqdm(file_paths, desc="Digitizing ECGs", unit="image"):
         try:
-            process_one_file(file_path, config, inference_wrapper, save_mode)
-        except Exception as e:
-            print(f"Error processing {file_path}: {e}")
-            continue
+            process_one_file(file_path, config, inference_wrapper, save_mode, document_segmenter)
+        except Exception as error:
+            logger.error("Could not digitize %s: %s", file_path, error)
+            logger.debug("Digitization error", exc_info=True)
 
 
 if __name__ == "__main__":
@@ -191,14 +240,18 @@ if __name__ == "__main__":
     parser.add_argument(
         "--config",
         type=str,
+        default="inference_wrapper_ahus_testset.yml",
         help="Config file name or path (searched in . and src/config/)",
     )
+    parser.add_argument("--verbose", action="store_true", help="Show diagnostic messages.")
     parser.add_argument(
         "overrides",
         nargs="*",
         help="Override config options like A.B.C=123 or DATA.save_mode='png_only' (spaces require quotes).",
     )
     args = parser.parse_args()
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.WARNING, format="%(levelname)s: %(message)s")
+    logging.getLogger("matplotlib").setLevel(logging.WARNING)
 
     config_path = find_config_path(args.config)
     cfg = get_cfg(config_path)
@@ -210,18 +263,17 @@ if __name__ == "__main__":
                 raise ValueError(f"Malformed override '{ov}'. Use KEY=VALUE (e.g., MODEL.device='cuda:0').")
             k, v = ov.split("=", 1)
 
-            # Check if key exists in config before merging
             node = cfg
             key_parts = k.split(".")
             exists = True
             for part in key_parts[:-1]:
-                if part in node:
+                if isinstance(node, CN) and part in node:
                     node = node[part]
                 else:
                     exists = False
                     break
-            if not exists or key_parts[-1] not in node:
-                warnings.warn(f"Config key '{k}' not found in loaded config. Override skipped.")
+            if not exists or not isinstance(node, CN) or key_parts[-1] not in node:
+                warnings.warn(f"Config key '{k}' not found in loaded config. Override skipped.", stacklevel=1)
                 continue
 
             kv_list.extend([k, v])

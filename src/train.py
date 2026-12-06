@@ -124,7 +124,6 @@ def train(
         print(f"Using device: {device}")
         device = torch.device(device)
 
-    # print(f"Training model:\n {model}")
     print(f"Trainable model parameters: {sum(p.numel() for p in model.parameters() if p.requires_grad)}")
     model.to(device)
 
